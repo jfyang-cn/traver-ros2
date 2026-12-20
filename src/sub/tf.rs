@@ -2,14 +2,13 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use anyhow::Result;
-use nalgebra::{Isometry3, Quaternion, Translation3, UnitQuaternion};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use zenoh::Session;
 
-use common::{TfBuffer, Timestamp};
+use common::TfBuffer;
 
-use crate::conversion::decode_ros2;
+use crate::conversion::{decode_ros2, ros_time_to_core, transform_to_isometry3};
 use crate::msg::tf2_msgs::TFMessage;
 
 pub struct TfSubscriber {
@@ -157,27 +156,16 @@ impl TfSubscriber {
         }
 
         for tf in &msg.transforms {
-            let q = &tf.transform.rotation;
-            let norm_sq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
-            if !norm_sq.is_finite() || norm_sq < 1e-12 {
+            let Some(pose) = transform_to_isometry3(&tf.transform) else {
                 log::warn!(
                     "skip invalid quaternion for {} -> {}",
                     tf.header.frame_id.data,
                     tf.child_frame_id.data
                 );
                 continue;
-            }
-
-            let timestamp = Timestamp {
-                sec: tf.header.stamp.sec as i64,
-                nanosec: tf.header.stamp.nanosec,
             };
-            let t = &tf.transform.translation;
 
-            let pose = Isometry3::from_parts(
-                Translation3::new(t.x, t.y, t.z),
-                UnitQuaternion::from_quaternion(Quaternion::new(q.w, q.x, q.y, q.z)),
-            );
+            let timestamp = ros_time_to_core(&tf.header.stamp);
 
             for buf in guard.iter() {
                 buf.push_transform(

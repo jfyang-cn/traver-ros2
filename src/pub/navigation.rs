@@ -8,7 +8,7 @@ use patrol_proto::ports::NavigationPublisher;
 use zenoh::Session;
 use zenoh::pubsub::Publisher;
 
-use crate::conversion::navigation::{
+use crate::conversion::{
     core_path_to_ros2, encode_goal_feedback_json, encode_goal_result_json,
 };
 
@@ -44,19 +44,19 @@ impl<'a> ZenohNavigationPublisher<'a> {
         let path_pub = session
             .declare_publisher(path_key)
             .await
-            .map_err(|e| PublishError(e.to_string()))?;
+            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
         let cancel_pub = session
             .declare_publisher(cancel_key)
             .await
-            .map_err(|e| PublishError(e.to_string()))?;
+            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
         let feedback_pub = session
             .declare_publisher(feedback_key)
             .await
-            .map_err(|e| PublishError(e.to_string()))?;
+            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
         let result_pub = session
             .declare_publisher(result_key)
             .await
-            .map_err(|e| PublishError(e.to_string()))?;
+            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
 
         Ok(Self {
             path_pub,
@@ -71,15 +71,16 @@ impl<'a> ZenohNavigationPublisher<'a> {
 #[async_trait]
 impl NavigationPublisher for ZenohNavigationPublisher<'_> {
     async fn pub_follow_path(&self, path: &CorePath) -> Result<(), PublishError> {
-        let message = core_path_to_ros2(path).map_err(|e| PublishError(e.to_string()))?;
+        let message =
+            core_path_to_ros2(path).map_err(|e| PublishError::Serialization(e.to_string()))?;
 
         let payload = cdr::serialize::<_, _, cdr::CdrLe>(&message, cdr::Infinite)
-            .map_err(|e| PublishError(e.to_string()))?;
+            .map_err(|e| PublishError::Serialization(e.to_string()))?;
 
         self.path_pub
             .put(payload)
             .await
-            .map_err(|e| PublishError(e.to_string()))?;
+            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
 
         Ok(())
     }
@@ -90,7 +91,7 @@ impl NavigationPublisher for ZenohNavigationPublisher<'_> {
         _mode: ModeKind,
         _timestamp: &str,
     ) -> Result<(), PublishError> {
-        Err(PublishError("pub_mode not implemented".to_string()))
+        Err(PublishError::Rejected("pub_mode not implemented".to_string()))
     }
 
     async fn pub_cancel(&self, goal: &str, timestamp: &str) -> Result<(), PublishError> {
@@ -103,30 +104,31 @@ impl NavigationPublisher for ZenohNavigationPublisher<'_> {
         self.cancel_pub
             .put(payload)
             .await
-            .map_err(|e| PublishError(e.to_string()))?;
+            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
 
         Ok(())
     }
 
     async fn pub_goal_feedback(&self, feedback: &GoalFeedback) -> Result<(), PublishError> {
-        let payload =
-            encode_goal_feedback_json(feedback).map_err(|e| PublishError(e.to_string()))?;
+        let payload = encode_goal_feedback_json(feedback)
+            .map_err(|e| PublishError::Serialization(e.to_string()))?;
 
         self.feedback_pub
             .put(payload)
             .await
-            .map_err(|e| PublishError(e.to_string()))?;
+            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
 
         Ok(())
     }
 
     async fn pub_goal_result(&self, result: &GoalResult) -> Result<(), PublishError> {
-        let payload = encode_goal_result_json(result).map_err(|e| PublishError(e.to_string()))?;
+        let payload = encode_goal_result_json(result)
+            .map_err(|e| PublishError::Serialization(e.to_string()))?;
 
         self.result_pub
             .put(payload)
             .await
-            .map_err(|e| PublishError(e.to_string()))?;
+            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
 
         Ok(())
     }

@@ -2,14 +2,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use common::{Path as CorePath, Pose as CorePose};
 use patrol_proto::commands::ModeKind;
 use patrol_proto::ports::NavigationHandler;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use zenoh::Session;
 
-use crate::conversion::decode_ros2;
+use crate::conversion::{decode_goal_pose_json, decode_ros2, ros2_path_to_core};
 use crate::msg::nav_msgs::Path as Ros2Path;
 
 #[derive(Debug, Clone)]
@@ -80,7 +79,7 @@ impl NavigationCommandSubscriber {
             }));
         }
 
-        // 2. set_goal (JSON CorePose)
+        // 2. set_goal (JSON PoseStamped / Pose -> CorePose)
         {
             let key = NavigationCmdTopics::normalize(&topics.set_goal);
             let sub = session
@@ -99,7 +98,7 @@ impl NavigationCommandSubscriber {
                         sample = sub.recv_async() => {
                             let Ok(sample) = sample else { break; };
                             let bytes = sample.payload().to_bytes();
-                            match serde_json::from_slice::<CorePose>(bytes.as_ref()) {
+                            match decode_goal_pose_json(bytes.as_ref()) {
                                 Ok(pose) => h.set_goal(pose),
                                 Err(e) => log::error!("解析 set_goal ({key}) 失败: {e:#}"),
                             }
@@ -210,27 +209,4 @@ impl Drop for NavigationCommandSubscriber {
             task.abort();
         }
     }
-}
-
-fn ros2_path_to_core(msg: &Ros2Path) -> CorePath {
-    let mut path = CorePath::new(msg.header.frame_id.data.clone());
-    path.timestamp = common::Timestamp {
-        sec: msg.header.stamp.sec as i64,
-        nanosec: msg.header.stamp.nanosec,
-    };
-    path.poses = msg
-        .poses
-        .iter()
-        .map(|ps| {
-            let p = &ps.pose.position;
-            let q = &ps.pose.orientation;
-            CorePose::from_parts(
-                nalgebra::Translation3::new(p.x, p.y, p.z),
-                nalgebra::UnitQuaternion::from_quaternion(nalgebra::Quaternion::new(
-                    q.w, q.x, q.y, q.z,
-                )),
-            )
-        })
-        .collect();
-    path
 }
