@@ -18,6 +18,19 @@ pub struct Quaternion {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Vector3 {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Transform {
+    pub translation: Vector3,
+    pub rotation: Quaternion,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Pose {
     pub position: Point,
     pub orientation: Quaternion,
@@ -42,13 +55,6 @@ impl Default for PoseWithCovariance {
             covariance: vec![0.0; 36],
         }
     }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct Vector3 {
-    pub x: f64,
-    pub y: f64,
-    pub z: f64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
