@@ -1,0 +1,133 @@
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use common::Path as CorePath;
+use patrol_proto::commands::ModeKind;
+use patrol_proto::messages::{GoalFeedback, GoalResult, PublishError};
+use patrol_proto::ports::NavigationPublisher;
+use zenoh::Session;
+use zenoh::pubsub::Publisher;
+
+use crate::conversion::navigation::{
+    core_path_to_ros2, encode_goal_feedback_json, encode_goal_result_json,
+};
+
+#[derive(Debug, Clone)]
+pub struct NavigationPubTopics {
+    pub follow_path: String,
+    pub cancel: String,
+    pub feedback: String,
+    pub result: String,
+}
+
+impl NavigationPubTopics {
+    fn normalize(topic: &str) -> String {
+        topic.trim_start_matches('/').to_string()
+    }
+}
+
+pub struct ZenohNavigationPublisher<'a> {
+    path_pub: Publisher<'a>,
+    cancel_pub: Publisher<'a>,
+    feedback_pub: Publisher<'a>,
+    result_pub: Publisher<'a>,
+    _session: Arc<Session>,
+}
+
+impl<'a> ZenohNavigationPublisher<'a> {
+    pub async fn new(session: Arc<Session>, topics: NavigationPubTopics) -> Result<Self, PublishError> {
+        let path_key = NavigationPubTopics::normalize(&topics.follow_path);
+        let cancel_key = NavigationPubTopics::normalize(&topics.cancel);
+        let feedback_key = NavigationPubTopics::normalize(&topics.feedback);
+        let result_key = NavigationPubTopics::normalize(&topics.result);
+
+        let path_pub = session
+            .declare_publisher(path_key)
+            .await
+            .map_err(|e| PublishError(e.to_string()))?;
+        let cancel_pub = session
+            .declare_publisher(cancel_key)
+            .await
+            .map_err(|e| PublishError(e.to_string()))?;
+        let feedback_pub = session
+            .declare_publisher(feedback_key)
+            .await
+            .map_err(|e| PublishError(e.to_string()))?;
+        let result_pub = session
+            .declare_publisher(result_key)
+            .await
+            .map_err(|e| PublishError(e.to_string()))?;
+
+        Ok(Self {
+            path_pub,
+            cancel_pub,
+            feedback_pub,
+            result_pub,
+            _session: session,
+        })
+    }
+}
+
+#[async_trait]
+impl NavigationPublisher for ZenohNavigationPublisher<'_> {
+    async fn pub_follow_path(&self, path: &CorePath) -> Result<(), PublishError> {
+        let message = core_path_to_ros2(path).map_err(|e| PublishError(e.to_string()))?;
+
+        let payload = cdr::serialize::<_, _, cdr::CdrLe>(&message, cdr::Infinite)
+            .map_err(|e| PublishError(e.to_string()))?;
+
+        self.path_pub
+            .put(payload)
+            .await
+            .map_err(|e| PublishError(e.to_string()))?;
+
+        Ok(())
+    }
+
+    async fn pub_mode(
+        &self,
+        _goal: &str,
+        _mode: ModeKind,
+        _timestamp: &str,
+    ) -> Result<(), PublishError> {
+        Err(PublishError("pub_mode not implemented".to_string()))
+    }
+
+    async fn pub_cancel(&self, goal: &str, timestamp: &str) -> Result<(), PublishError> {
+        let payload = serde_json::json!({
+            "goal": goal,
+            "timestamp": timestamp,
+        })
+        .to_string();
+
+        self.cancel_pub
+            .put(payload)
+            .await
+            .map_err(|e| PublishError(e.to_string()))?;
+
+        Ok(())
+    }
+
+    async fn pub_goal_feedback(&self, feedback: &GoalFeedback) -> Result<(), PublishError> {
+        let payload =
+            encode_goal_feedback_json(feedback).map_err(|e| PublishError(e.to_string()))?;
+
+        self.feedback_pub
+            .put(payload)
+            .await
+            .map_err(|e| PublishError(e.to_string()))?;
+
+        Ok(())
+    }
+
+    async fn pub_goal_result(&self, result: &GoalResult) -> Result<(), PublishError> {
+        let payload = encode_goal_result_json(result).map_err(|e| PublishError(e.to_string()))?;
+
+        self.result_pub
+            .put(payload)
+            .await
+            .map_err(|e| PublishError(e.to_string()))?;
+
+        Ok(())
+    }
+}
