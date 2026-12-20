@@ -58,7 +58,7 @@ impl OdometrySubscriber {
                         match decode_ros2::<Odometry>(payload.as_ref(), "Odometry") {
                             Ok(message) => {
                                 let tf = odometry_to_isometry3(&message);
-                                let ts = ros_time_to_core(message.header.stamp);
+                                let ts = ros_time_to_core(&message.header.stamp);
                                 odom_buf.push(ts, tf);
                             }
                             Err(e) => {
