@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use common::Path as CorePath;
 use patrol_proto::commands::ModeKind;
 use patrol_proto::messages::{GoalFeedback, GoalResult, PublishError};
-use patrol_proto::ports::NavigationPublisher;
+use patrol_proto::ports::{ControllerPublisher, GoalStatusReporter};
 use zenoh::Session;
 use zenoh::pubsub::Publisher;
 
@@ -14,6 +14,9 @@ use crate::conversion::{
 
 #[derive(Debug, Clone)]
 pub struct NavigationPubTopics {
+    /// 下游控制器路径 topic（用于 `ControllerPublisher::pub_path`）。
+    pub path: String,
+    /// 上游回显前瞻路径 topic（用于 `GoalStatusReporter::pub_follow_path`）。
     pub follow_path: String,
     pub mode: String,
     pub cancel: String,
@@ -30,6 +33,7 @@ impl NavigationPubTopics {
 
 pub struct ZenohNavigationPublisher<'a> {
     path_pub: Publisher<'a>,
+    follow_path_pub: Publisher<'a>,
     mode_pub: Publisher<'a>,
     cancel_pub: Publisher<'a>,
     feedback_pub: Publisher<'a>,
@@ -43,7 +47,8 @@ impl<'a> ZenohNavigationPublisher<'a> {
         session: Arc<Session>,
         topics: NavigationPubTopics,
     ) -> Result<Self, PublishError> {
-        let path_key = NavigationPubTopics::normalize(&topics.follow_path);
+        let path_key = NavigationPubTopics::normalize(&topics.path);
+        let follow_path_key = NavigationPubTopics::normalize(&topics.follow_path);
         let mode_key = NavigationPubTopics::normalize(&topics.mode);
         let cancel_key = NavigationPubTopics::normalize(&topics.cancel);
         let feedback_key = NavigationPubTopics::normalize(&topics.feedback);
@@ -52,6 +57,10 @@ impl<'a> ZenohNavigationPublisher<'a> {
 
         let path_pub = session
             .declare_publisher(path_key)
+            .await
+            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
+        let follow_path_pub = session
+            .declare_publisher(follow_path_key)
             .await
             .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
         let mode_pub = session
@@ -77,6 +86,7 @@ impl<'a> ZenohNavigationPublisher<'a> {
 
         Ok(Self {
             path_pub,
+            follow_path_pub,
             mode_pub,
             cancel_pub,
             feedback_pub,
@@ -85,23 +95,30 @@ impl<'a> ZenohNavigationPublisher<'a> {
             _session: session,
         })
     }
-}
 
-#[async_trait]
-impl NavigationPublisher for ZenohNavigationPublisher<'_> {
-    async fn pub_follow_path(&self, path: &CorePath) -> Result<(), PublishError> {
+    async fn publish_path(
+        publisher: &Publisher<'_>,
+        path: &CorePath,
+    ) -> Result<(), PublishError> {
         let message =
             core_path_to_ros2(path).map_err(|e| PublishError::Serialization(e.to_string()))?;
 
         let payload = cdr::serialize::<_, _, cdr::CdrLe>(&message, cdr::Infinite)
             .map_err(|e| PublishError::Serialization(e.to_string()))?;
 
-        self.path_pub
+        publisher
             .put(payload)
             .await
             .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
 
         Ok(())
+    }
+}
+
+#[async_trait]
+impl ControllerPublisher for ZenohNavigationPublisher<'_> {
+    async fn pub_path(&self, path: &CorePath) -> Result<(), PublishError> {
+        Self::publish_path(&self.path_pub, path).await
     }
 
     async fn pub_mode(
@@ -128,6 +145,15 @@ impl NavigationPublisher for ZenohNavigationPublisher<'_> {
         Ok(())
     }
 
+    async fn tick(&self) -> Result<(), PublishError> {
+        self.tick_pub
+            .put("")
+            .await
+            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
+
+        Ok(())
+    }
+
     async fn pub_cancel(&self, goal: &str, timestamp: &str) -> Result<(), PublishError> {
         let payload = serde_json::json!({
             "goal": goal,
@@ -141,6 +167,13 @@ impl NavigationPublisher for ZenohNavigationPublisher<'_> {
             .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
 
         Ok(())
+    }
+}
+
+#[async_trait]
+impl GoalStatusReporter for ZenohNavigationPublisher<'_> {
+    async fn pub_follow_path(&self, path: &CorePath) -> Result<(), PublishError> {
+        Self::publish_path(&self.follow_path_pub, path).await
     }
 
     async fn pub_goal_feedback(&self, feedback: &GoalFeedback) -> Result<(), PublishError> {
@@ -161,15 +194,6 @@ impl NavigationPublisher for ZenohNavigationPublisher<'_> {
 
         self.result_pub
             .put(payload)
-            .await
-            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
-
-        Ok(())
-    }
-
-    async fn tick(&self) -> Result<(), PublishError> {
-        self.tick_pub
-            .put("")
             .await
             .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
 
