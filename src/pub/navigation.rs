@@ -15,6 +15,7 @@ use crate::conversion::{
 #[derive(Debug, Clone)]
 pub struct NavigationPubTopics {
     pub follow_path: String,
+    pub mode: String,
     pub cancel: String,
     pub feedback: String,
     pub result: String,
@@ -28,6 +29,7 @@ impl NavigationPubTopics {
 
 pub struct ZenohNavigationPublisher<'a> {
     path_pub: Publisher<'a>,
+    mode_pub: Publisher<'a>,
     cancel_pub: Publisher<'a>,
     feedback_pub: Publisher<'a>,
     result_pub: Publisher<'a>,
@@ -35,14 +37,22 @@ pub struct ZenohNavigationPublisher<'a> {
 }
 
 impl<'a> ZenohNavigationPublisher<'a> {
-    pub async fn new(session: Arc<Session>, topics: NavigationPubTopics) -> Result<Self, PublishError> {
+    pub async fn new(
+        session: Arc<Session>,
+        topics: NavigationPubTopics,
+    ) -> Result<Self, PublishError> {
         let path_key = NavigationPubTopics::normalize(&topics.follow_path);
+        let mode_key = NavigationPubTopics::normalize(&topics.mode);
         let cancel_key = NavigationPubTopics::normalize(&topics.cancel);
         let feedback_key = NavigationPubTopics::normalize(&topics.feedback);
         let result_key = NavigationPubTopics::normalize(&topics.result);
 
         let path_pub = session
             .declare_publisher(path_key)
+            .await
+            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
+        let mode_pub = session
+            .declare_publisher(mode_key)
             .await
             .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
         let cancel_pub = session
@@ -60,6 +70,7 @@ impl<'a> ZenohNavigationPublisher<'a> {
 
         Ok(Self {
             path_pub,
+            mode_pub,
             cancel_pub,
             feedback_pub,
             result_pub,
@@ -87,11 +98,26 @@ impl NavigationPublisher for ZenohNavigationPublisher<'_> {
 
     async fn pub_mode(
         &self,
-        _goal: &str,
-        _mode: ModeKind,
-        _timestamp: &str,
+        goal: &str,
+        mode: ModeKind,
+        timestamp: &str,
     ) -> Result<(), PublishError> {
-        Err(PublishError::Rejected("pub_mode not implemented".to_string()))
+        let mode_val = serde_json::to_value(mode)
+            .map_err(|e| PublishError::Serialization(e.to_string()))?;
+
+        let payload = serde_json::json!({
+            "goal": goal,
+            "mode": mode_val,
+            "timestamp": timestamp,
+        })
+        .to_string();
+
+        self.mode_pub
+            .put(payload)
+            .await
+            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
+
+        Ok(())
     }
 
     async fn pub_cancel(&self, goal: &str, timestamp: &str) -> Result<(), PublishError> {
