@@ -145,7 +145,7 @@ impl ControllerPublisher for ZenohNavigationPublisher<'_> {
         Ok(())
     }
 
-    async fn tick(&self) -> Result<(), PublishError> {
+    async fn pub_tick(&self) -> Result<(), PublishError> {
         self.tick_pub
             .put("")
             .await
@@ -194,15 +194,6 @@ impl GoalStatusReporter for ZenohNavigationPublisher<'_> {
 
         self.result_pub
             .put(payload)
-            .await
-            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
-
-        Ok(())
-    }
-
-    async fn pub_tick(&self) -> Result<(), PublishError> {
-        self.tick_pub
-            .put("")
             .await
             .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
 
