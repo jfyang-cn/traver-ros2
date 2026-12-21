@@ -19,6 +19,7 @@ pub struct NavigationPubTopics {
     pub cancel: String,
     pub feedback: String,
     pub result: String,
+    pub tick: String,
 }
 
 impl NavigationPubTopics {
@@ -33,6 +34,7 @@ pub struct ZenohNavigationPublisher<'a> {
     cancel_pub: Publisher<'a>,
     feedback_pub: Publisher<'a>,
     result_pub: Publisher<'a>,
+    tick_pub: Publisher<'a>,
     _session: Arc<Session>,
 }
 
@@ -46,6 +48,7 @@ impl<'a> ZenohNavigationPublisher<'a> {
         let cancel_key = NavigationPubTopics::normalize(&topics.cancel);
         let feedback_key = NavigationPubTopics::normalize(&topics.feedback);
         let result_key = NavigationPubTopics::normalize(&topics.result);
+        let tick_key = NavigationPubTopics::normalize(&topics.tick);
 
         let path_pub = session
             .declare_publisher(path_key)
@@ -67,6 +70,10 @@ impl<'a> ZenohNavigationPublisher<'a> {
             .declare_publisher(result_key)
             .await
             .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
+        let tick_pub = session
+            .declare_publisher(tick_key)
+            .await
+            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
 
         Ok(Self {
             path_pub,
@@ -74,6 +81,7 @@ impl<'a> ZenohNavigationPublisher<'a> {
             cancel_pub,
             feedback_pub,
             result_pub,
+            tick_pub,
             _session: session,
         })
     }
@@ -153,6 +161,15 @@ impl NavigationPublisher for ZenohNavigationPublisher<'_> {
 
         self.result_pub
             .put(payload)
+            .await
+            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
+
+        Ok(())
+    }
+
+    async fn tick(&self) -> Result<(), PublishError> {
+        self.tick_pub
+            .put("")
             .await
             .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
 
