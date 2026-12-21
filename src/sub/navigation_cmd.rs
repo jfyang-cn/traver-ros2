@@ -8,7 +8,9 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use zenoh::Session;
 
-use crate::conversion::{decode_goal_pose_json, decode_ros2, ros2_path_to_core};
+use crate::conversion::{decode_ros2, ros2_path_to_core, ros2_pose_stamped_to_core};
+use crate::msg::actionlib_msgs::GoalID;
+use crate::msg::geometry_msgs::PoseStamped;
 use crate::msg::nav_msgs::Path as Ros2Path;
 
 #[derive(Debug, Clone)]
@@ -79,7 +81,7 @@ impl NavigationCommandSubscriber {
             }));
         }
 
-        // 2. set_goal (JSON PoseStamped / Pose -> CorePose)
+        // 2. set_goal (CDR geometry_msgs/PoseStamped -> CorePose)
         {
             let key = NavigationCmdTopics::normalize(&topics.set_goal);
             let sub = session
@@ -98,8 +100,11 @@ impl NavigationCommandSubscriber {
                         sample = sub.recv_async() => {
                             let Ok(sample) = sample else { break; };
                             let bytes = sample.payload().to_bytes();
-                            match decode_goal_pose_json(bytes.as_ref()) {
-                                Ok(pose) => h.set_goal(pose),
+                            match decode_ros2::<PoseStamped>(bytes.as_ref(), "set_goal") {
+                                Ok(msg) => {
+                                    let pose = ros2_pose_stamped_to_core(&msg, 0);
+                                    h.set_goal(pose);
+                                }
                                 Err(e) => log::error!("解析 set_goal ({key}) 失败: {e:#}"),
                             }
                         }
@@ -108,7 +113,7 @@ impl NavigationCommandSubscriber {
             }));
         }
 
-        // 3. cancel (JSON/plain goal_id string)
+        // 3. cancel (CDR actionlib_msgs/GoalID)
         {
             let key = NavigationCmdTopics::normalize(&topics.cancel);
             let sub = session
@@ -127,9 +132,14 @@ impl NavigationCommandSubscriber {
                         sample = sub.recv_async() => {
                             let Ok(sample) = sample else { break; };
                             let bytes = sample.payload().to_bytes();
-                            let goal_id = String::from_utf8_lossy(bytes.as_ref()).trim().to_string();
-                            if !goal_id.is_empty() {
-                                h.cancel(goal_id);
+                            match decode_ros2::<GoalID>(bytes.as_ref(), "cancel") {
+                                Ok(msg) => {
+                                    let goal_id = msg.id.data.trim().to_string();
+                                    if !goal_id.is_empty() {
+                                        h.cancel(goal_id);
+                                    }
+                                }
+                                Err(e) => log::error!("解析 cancel ({key}) 失败: {e:#}"),
                             }
                         }
                     }

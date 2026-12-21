@@ -96,21 +96,6 @@ pub fn ros2_path_to_core(msg: &Path) -> CorePath {
     CorePath::new(timestamp, &msg.header.frame_id.data, poses)
 }
 
-/// JSON 载荷 -> common::Pose（兼容 PoseStamped 与 Pose 两种结构）。
-pub fn decode_goal_pose_json(payload: &[u8]) -> Result<CorePose> {
-    if let Ok(ps) = serde_json::from_slice::<PoseStamped>(payload) {
-        return Ok(ros2_pose_stamped_to_core(&ps, 0));
-    }
-
-    let pose = serde_json::from_slice::<Pose>(payload)?;
-    Ok(CorePose {
-        timestamp: 0.0,
-        seq: 0,
-        frame_id: String::new(),
-        pose: ros2_pose_to_isometry3(&pose),
-    })
-}
-
 pub fn encode_goal_feedback_json(feedback: &GoalFeedback) -> Result<String> {
     serde_json::to_string(feedback).map_err(Into::into)
 }
