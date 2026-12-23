@@ -5,12 +5,14 @@ use common::Path as CorePath;
 use patrol_proto::commands::ModeKind;
 use patrol_proto::messages::{GoalFeedback, GoalResult, PublishError};
 use patrol_proto::ports::{ControllerPublisher, GoalStatusReporter};
+use serde::Serialize;
 use zenoh::Session;
 use zenoh::pubsub::Publisher;
 
 use crate::conversion::{
     core_path_to_ros2, encode_goal_feedback_json, encode_goal_result_json,
 };
+use crate::msg::{actionlib_msgs::GoalID, std_msgs::String as RosString};
 
 #[derive(Debug, Clone)]
 pub struct NavigationPubTopics {
@@ -96,14 +98,11 @@ impl<'a> ZenohNavigationPublisher<'a> {
         })
     }
 
-    async fn publish_path(
+    async fn publish_cdr<T: Serialize>(
         publisher: &Publisher<'_>,
-        path: &CorePath,
+        msg: &T,
     ) -> Result<(), PublishError> {
-        let message =
-            core_path_to_ros2(path).map_err(|e| PublishError::Serialization(e.to_string()))?;
-
-        let payload = cdr::serialize::<_, _, cdr::CdrLe>(&message, cdr::Infinite)
+        let payload = cdr::serialize::<_, _, cdr::CdrLe>(msg, cdr::Infinite)
             .map_err(|e| PublishError::Serialization(e.to_string()))?;
 
         publisher
@@ -112,6 +111,16 @@ impl<'a> ZenohNavigationPublisher<'a> {
             .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
 
         Ok(())
+    }
+
+    async fn publish_path(
+        publisher: &Publisher<'_>,
+        path: &CorePath,
+    ) -> Result<(), PublishError> {
+        let message =
+            core_path_to_ros2(path).map_err(|e| PublishError::Serialization(e.to_string()))?;
+
+        Self::publish_cdr(publisher, &message).await
     }
 }
 
@@ -127,42 +136,32 @@ impl ControllerPublisher for ZenohNavigationPublisher<'_> {
         mode: ModeKind,
         timestamp: &str,
     ) -> Result<(), PublishError> {
-        let mode_str = serde_json::to_string(&mode)
-            .map(|s| s.trim_matches('"').to_string())
-            .map_err(|e| PublishError::Serialization(e.to_string()))?;
-
         let _ = (goal, timestamp);
+        let msg = RosString {
+            data: mode.as_str().to_string(),
+        };
 
-        self.mode_pub
-            .put(mode_str)
-            .await
-            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
-
-        Ok(())
+        Self::publish_cdr(&self.mode_pub, &msg).await
     }
 
     async fn pub_tick(&self) -> Result<(), PublishError> {
-        self.tick_pub
-            .put("")
-            .await
-            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
+        let msg = RosString {
+            data: String::new(),
+        };
 
-        Ok(())
+        Self::publish_cdr(&self.tick_pub, &msg).await
     }
 
     async fn pub_cancel(&self, goal: &str, timestamp: &str) -> Result<(), PublishError> {
-        let payload = serde_json::json!({
-            "goal": goal,
-            "timestamp": timestamp,
-        })
-        .to_string();
+        let _ = timestamp;
+        let msg = GoalID {
+            stamp: Default::default(),
+            id: RosString {
+                data: goal.to_string(),
+            },
+        };
 
-        self.cancel_pub
-            .put(payload)
-            .await
-            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
-
-        Ok(())
+        Self::publish_cdr(&self.cancel_pub, &msg).await
     }
 }
 
@@ -176,23 +175,21 @@ impl GoalStatusReporter for ZenohNavigationPublisher<'_> {
         let payload = encode_goal_feedback_json(feedback)
             .map_err(|e| PublishError::Serialization(e.to_string()))?;
 
-        self.feedback_pub
-            .put(payload)
-            .await
-            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
+        let msg = RosString {
+            data: payload,
+        };
 
-        Ok(())
+        Self::publish_cdr(&self.feedback_pub, &msg).await
     }
 
     async fn pub_goal_result(&self, result: &GoalResult) -> Result<(), PublishError> {
         let payload = encode_goal_result_json(result)
             .map_err(|e| PublishError::Serialization(e.to_string()))?;
+        
+        let msg = RosString {
+            data: payload,
+        };
 
-        self.result_pub
-            .put(payload)
-            .await
-            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
-
-        Ok(())
+        Self::publish_cdr(&self.result_pub, &msg).await
     }
 }
