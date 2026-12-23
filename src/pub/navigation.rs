@@ -127,18 +127,14 @@ impl ControllerPublisher for ZenohNavigationPublisher<'_> {
         mode: ModeKind,
         timestamp: &str,
     ) -> Result<(), PublishError> {
-        let mode_val = serde_json::to_value(mode)
+        let mode_str = serde_json::to_string(&mode)
+            .map(|s| s.trim_matches('"').to_string())
             .map_err(|e| PublishError::Serialization(e.to_string()))?;
 
-        let payload = serde_json::json!({
-            "goal": goal,
-            "mode": mode_val,
-            "timestamp": timestamp,
-        })
-        .to_string();
+        let _ = (goal, timestamp);
 
         self.mode_pub
-            .put(payload)
+            .put(mode_str)
             .await
             .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
 
