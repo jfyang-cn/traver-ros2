@@ -8,14 +8,16 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use zenoh::Session;
 
-use crate::conversion::{decode_ros2, ros2_path_to_core};
+use crate::conversion::{decode_ros2, ros2_path_to_core, ros2_pose_stamped_to_core};
 use crate::msg::actionlib_msgs::GoalID;
+use crate::msg::geometry_msgs::PoseStamped;
 use crate::msg::nav_msgs::Path as Ros2Path;
 use crate::msg::std_msgs::String as RosString;
 
 #[derive(Debug, Clone)]
 pub struct ControllerCommandTopics {
     pub path: String,
+    pub goal: String,
     pub mode: String,
     pub tick: String,
     pub cancel: String,
@@ -81,7 +83,39 @@ impl ControllerCommandSubscriber {
             }));
         }
 
-        // 2. mode (CDR std_msgs/String 或 JSON {"goal"/"goal_id": "...", "mode": ...})
+        // 2. goal (CDR geometry_msgs/PoseStamped)
+        {
+            let key = ControllerCommandTopics::normalize(&topics.goal);
+            let sub = session
+                .declare_subscriber(key.clone())
+                .await
+                .map_err(|e| anyhow::anyhow!("创建 goal Subscriber ({key}) 失败: {e}"))?;
+            let h = Arc::clone(&handler);
+            let c = cancel.clone();
+            tasks.push(tokio::spawn(async move {
+                loop {
+                    tokio::select! {
+                        _ = c.cancelled() => {
+                            log::info!("goal subscriber ({key}) 收到退出信号");
+                            break;
+                        }
+                        sample = sub.recv_async() => {
+                            let Ok(sample) = sample else { break; };
+                            let bytes = sample.payload().to_bytes();
+                            match decode_ros2::<PoseStamped>(bytes.as_ref(), "goal") {
+                                Ok(msg) => {
+                                    let pose = ros2_pose_stamped_to_core(&msg, 0);
+                                    h.on_goal(pose);
+                                }
+                                Err(e) => log::error!("解析 goal ({key}) 失败: {e:#}"),
+                            }
+                        }
+                    }
+                }
+            }));
+        }
+
+        // 3. mode (CDR std_msgs/String 或 JSON {"goal"/"goal_id": "...", "mode": ...})
         {
             let key = ControllerCommandTopics::normalize(&topics.mode);
             let sub = session
@@ -132,7 +166,7 @@ impl ControllerCommandSubscriber {
             }));
         }
 
-        // 3. tick (空载荷或 CDR std_msgs/String 心跳)
+        // 4. tick (空载荷或 CDR std_msgs/String 心跳)
         {
             let key = ControllerCommandTopics::normalize(&topics.tick);
             let sub = session
@@ -157,7 +191,7 @@ impl ControllerCommandSubscriber {
             }));
         }
 
-        // 4. cancel (CDR actionlib_msgs/GoalID)
+        // 5. cancel (CDR actionlib_msgs/GoalID)
         {
             let key = ControllerCommandTopics::normalize(&topics.cancel);
             let sub = session

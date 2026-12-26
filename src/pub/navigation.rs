@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use common::Path as CorePath;
+use common::{Path as CorePath, Pose as CorePose};
 use patrol_proto::commands::ModeKind;
 use patrol_proto::messages::{GoalFeedback, GoalResult, PublishError};
 use patrol_proto::ports::{ControllerPublisher, GoalStatusReporter};
@@ -10,7 +10,7 @@ use zenoh::Session;
 use zenoh::pubsub::Publisher;
 
 use crate::conversion::{
-    core_path_to_ros2, encode_goal_feedback_json, encode_goal_result_json,
+    core_path_to_ros2, core_pose_to_stamped, encode_goal_feedback_json, encode_goal_result_json,
 };
 use crate::msg::{actionlib_msgs::GoalID, std_msgs::String as RosString};
 
@@ -18,6 +18,8 @@ use crate::msg::{actionlib_msgs::GoalID, std_msgs::String as RosString};
 pub struct NavigationPubTopics {
     /// 下游控制器路径 topic（用于 `ControllerPublisher::pub_path`）。
     pub path: String,
+    /// 下游控制器单点目标 topic（用于 `ControllerPublisher::pub_goal`）。
+    pub goal: String,
     /// 上游回显前瞻路径 topic（用于 `GoalStatusReporter::pub_follow_path`）。
     pub follow_path: String,
     pub mode: String,
@@ -35,6 +37,7 @@ impl NavigationPubTopics {
 
 pub struct ZenohNavigationPublisher<'a> {
     path_pub: Publisher<'a>,
+    goal_pub: Publisher<'a>,
     follow_path_pub: Publisher<'a>,
     mode_pub: Publisher<'a>,
     cancel_pub: Publisher<'a>,
@@ -50,6 +53,7 @@ impl<'a> ZenohNavigationPublisher<'a> {
         topics: NavigationPubTopics,
     ) -> Result<Self, PublishError> {
         let path_key = NavigationPubTopics::normalize(&topics.path);
+        let goal_key = NavigationPubTopics::normalize(&topics.goal);
         let follow_path_key = NavigationPubTopics::normalize(&topics.follow_path);
         let mode_key = NavigationPubTopics::normalize(&topics.mode);
         let cancel_key = NavigationPubTopics::normalize(&topics.cancel);
@@ -59,6 +63,10 @@ impl<'a> ZenohNavigationPublisher<'a> {
 
         let path_pub = session
             .declare_publisher(path_key)
+            .await
+            .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
+        let goal_pub = session
+            .declare_publisher(goal_key)
             .await
             .map_err(|e| PublishError::TransportUnavailable(e.to_string()))?;
         let follow_path_pub = session
@@ -88,6 +96,7 @@ impl<'a> ZenohNavigationPublisher<'a> {
 
         Ok(Self {
             path_pub,
+            goal_pub,
             follow_path_pub,
             mode_pub,
             cancel_pub,
@@ -128,6 +137,13 @@ impl<'a> ZenohNavigationPublisher<'a> {
 impl ControllerPublisher for ZenohNavigationPublisher<'_> {
     async fn pub_path(&self, path: &CorePath) -> Result<(), PublishError> {
         Self::publish_path(&self.path_pub, path).await
+    }
+
+    async fn pub_goal(&self, pose: &CorePose) -> Result<(), PublishError> {
+        let message =
+            core_pose_to_stamped(pose).map_err(|e| PublishError::Serialization(e.to_string()))?;
+
+        Self::publish_cdr(&self.goal_pub, &message).await
     }
 
     async fn pub_mode(
