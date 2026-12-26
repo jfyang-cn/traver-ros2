@@ -132,15 +132,25 @@ impl NavigationCommandSubscriber {
                         sample = sub.recv_async() => {
                             let Ok(sample) = sample else { break; };
                             let bytes = sample.payload().to_bytes();
-                            match decode_ros2::<GoalID>(bytes.as_ref(), "cancel") {
-                                Ok(msg) => {
-                                    let goal_id = msg.id.data.trim().to_string();
-                                    if !goal_id.is_empty() {
-                                        h.cancel(goal_id);
+                            let goal_id = if bytes.is_empty() {
+                                log::warn!("收到空 cancel payload ({key})，使用空 goal_id 触发 cancel");
+                                String::new()
+                            } else {
+                                match decode_ros2::<GoalID>(bytes.as_ref(), "cancel") {
+                                    Ok(msg) => {
+                                        let id = msg.id.data.trim().to_string();
+                                        if id.is_empty() {
+                                            log::warn!("收到空 goal_id 的 cancel 消息 ({key})，触发 cancel");
+                                        }
+                                        id
+                                    }
+                                    Err(e) => {
+                                        log::warn!("解析 cancel ({key}) 失败: {e:#}，使用空 goal_id 触发 cancel");
+                                        String::new()
                                     }
                                 }
-                                Err(e) => log::error!("解析 cancel ({key}) 失败: {e:#}"),
-                            }
+                            };
+                            h.cancel(goal_id);
                         }
                     }
                 }
