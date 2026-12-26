@@ -1,10 +1,12 @@
 pub mod cdr;
+pub mod cmd_vel;
 pub mod costmap;
 pub mod mod_time;
 pub mod navigation;
 pub mod odometry;
 
 pub use cdr::decode_ros2;
+pub use cmd_vel::{core_twist_to_ros2, ros2_twist_to_core};
 pub use costmap::occupancy_grid_to_core;
 pub use mod_time::{ros_time_to_core, time_from_seconds, time_to_seconds};
 pub use navigation::{
